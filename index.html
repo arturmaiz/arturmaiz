@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Endless Runner</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: 'Segoe UI', sans-serif;
+      color: #eee;
+      user-select: none;
+    }
+    h1 {
+      margin-bottom: 12px;
+      font-size: 1.6rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: #e94560;
+    }
+    canvas {
+      border: 2px solid #e94560;
+      border-radius: 6px;
+      display: block;
+      background: #16213e;
+    }
+    #ui {
+      display: flex;
+      justify-content: space-between;
+      width: 600px;
+      margin-top: 10px;
+      font-size: 1rem;
+    }
+    #ui span { color: #a8dadc; }
+    #ui strong { color: #fff; }
+  </style>
+</head>
+<body>
+  <h1>Endless Runner</h1>
+  <canvas id="c" width="600" height="200"></canvas>
+  <div id="ui">
+    <span>Score: <strong id="scoreEl">0</strong></span>
+    <span>Best: <strong id="bestEl">0</strong></span>
+    <span>Speed: <strong id="speedEl">1.0x</strong></span>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('scoreEl');
+    const bestEl = document.getElementById('bestEl');
+    const speedEl = document.getElementById('speedEl');
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const GROUND = H - 40;
+
+    // ── Colours ──────────────────────────────────────────────────────────────
+    const COL = {
+      ground:    '#0f3460',
+      groundLine:'#e94560',
+      player:    '#e94560',
+      obstacle:  '#a8dadc',
+      particle:  '#ffd166',
+      text:      '#ffffff',
+      overlay:   'rgba(22,33,62,0.82)',
+    };
+
+    // ── State ─────────────────────────────────────────────────────────────────
+    let state = 'idle'; // idle | running | dead
+    let score = 0, best = 0, frame = 0;
+    let baseSpeed = 4, speed = baseSpeed;
+    let obstacles = [], particles = [];
+
+    // ── Player ────────────────────────────────────────────────────────────────
+    const player = {
+      x: 80, y: GROUND, w: 28, h: 36,
+      vy: 0, jumping: false, doubleJumped: false,
+
+      reset() {
+        this.y = GROUND; this.vy = 0;
+        this.jumping = false; this.doubleJumped = false;
+      },
+
+      jump() {
+        if (!this.jumping) {
+          this.vy = -13; this.jumping = true;
+        } else if (!this.doubleJumped) {
+          this.vy = -11; this.doubleJumped = true;
+        }
+      },
+
+      update() {
+        this.vy += 0.6;          // gravity
+        this.y += this.vy;
+        if (this.y >= GROUND) {
+          this.y = GROUND; this.vy = 0;
+          this.jumping = false; this.doubleJumped = false;
+        }
+      },
+
+      draw() {
+        const px = this.x, py = this.y - this.h;
+        // body
+        ctx.fillStyle = COL.player;
+        ctx.fillRect(px, py, this.w, this.h);
+        // visor
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(px + 6, py + 6, 14, 8);
+        ctx.fillStyle = '#1a1a2e';
+        ctx.fillRect(px + 8, py + 8, 10, 4);
+        // legs animation
+        const legPhase = Math.floor(frame / 6) % 2;
+        ctx.fillStyle = COL.player;
+        if (!this.jumping) {
+          ctx.fillRect(px + 4,  py + this.h,      8, legPhase === 0 ? 10 : 6);
+          ctx.fillRect(px + 16, py + this.h, 8, legPhase === 0 ? 6  : 10);
+        } else {
+          ctx.fillRect(px + 2,  py + this.h, 10, 6);
+          ctx.fillRect(px + 16, py + this.h, 10, 6);
+        }
+      },
+
+      rect() {
+        return { x: this.x + 3, y: this.y - this.h + 3, w: this.w - 6, h: this.h - 3 };
+      }
+    };
+
+    // ── Obstacles ─────────────────────────────────────────────────────────────
+    function spawnObstacle() {
+      const type = Math.random() < 0.25 ? 'tall' : Math.random() < 0.5 ? 'wide' : 'normal';
+      const defs = {
+        normal: { w: 18, h: 36 },
+        tall:   { w: 16, h: 56 },
+        wide:   { w: 40, h: 24 },
+      };
+      const d = defs[type];
+      obstacles.push({ x: W + 10, y: GROUND - d.h, w: d.w, h: d.h, type });
+    }
+
+    function updateObstacles() {
+      if (obstacles.length === 0 || obstacles[obstacles.length - 1].x < W - (200 + Math.random() * 200)) {
+        spawnObstacle();
+      }
+      for (const o of obstacles) o.x -= speed;
+      obstacles = obstacles.filter(o => o.x + o.w > 0);
+    }
+
+    function drawObstacles() {
+      for (const o of obstacles) {
+        ctx.fillStyle = COL.obstacle;
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        // highlight top
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(o.x, o.y, o.w, 3);
+      }
+    }
+
+    // ── Particles ─────────────────────────────────────────────────────────────
+    function spawnParticles(x, y) {
+      for (let i = 0; i < 12; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 6,
+          vy: (Math.random() - 1) * 6,
+          life: 1, decay: 0.04 + Math.random() * 0.04,
+        });
+      }
+    }
+
+    function updateParticles() {
+      for (const p of particles) {
+        p.x += p.vx; p.y += p.vy; p.vy += 0.2; p.life -= p.decay;
+      }
+      particles = particles.filter(p => p.life > 0);
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = COL.particle;
+        ctx.fillRect(p.x, p.y, 5, 5);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // ── Background stars ──────────────────────────────────────────────────────
+    const stars = Array.from({ length: 60 }, () => ({
+      x: Math.random() * W, y: Math.random() * (GROUND - 20),
+      r: Math.random() * 1.5 + 0.5,
+      speed: Math.random() * 0.5 + 0.2,
+    }));
+
+    function drawBackground() {
+      ctx.fillStyle = '#16213e';
+      ctx.fillRect(0, 0, W, H);
+      // stars
+      ctx.fillStyle = '#a8dadc';
+      for (const s of stars) {
+        s.x -= s.speed * (speed / baseSpeed);
+        if (s.x < 0) s.x = W;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // ground
+      ctx.fillStyle = COL.ground;
+      ctx.fillRect(0, GROUND, W, H - GROUND);
+      ctx.fillStyle = COL.groundLine;
+      ctx.fillRect(0, GROUND, W, 2);
+    }
+
+    // ── Collision ─────────────────────────────────────────────────────────────
+    function checkCollision() {
+      const pr = player.rect();
+      for (const o of obstacles) {
+        if (pr.x < o.x + o.w && pr.x + pr.w > o.x &&
+            pr.y < o.y + o.h && pr.y + pr.h > o.y) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // ── Overlay helpers ───────────────────────────────────────────────────────
+    function drawText(text, x, y, size = 20, color = COL.text, align = 'center') {
+      ctx.font = `bold ${size}px 'Segoe UI', sans-serif`;
+      ctx.fillStyle = color;
+      ctx.textAlign = align;
+      ctx.fillText(text, x, y);
+    }
+
+    function drawOverlay(title, sub) {
+      ctx.fillStyle = COL.overlay;
+      ctx.fillRect(0, 0, W, H);
+      drawText(title, W / 2, H / 2 - 20, 28, '#e94560');
+      drawText(sub,   W / 2, H / 2 + 18, 16, '#a8dadc');
+    }
+
+    // ── Main loop ─────────────────────────────────────────────────────────────
+    function update() {
+      if (state !== 'running') return;
+
+      frame++;
+      score++;
+      speed = baseSpeed + Math.floor(score / 300) * 0.5;
+      if (speed > 18) speed = 18;
+
+      player.update();
+      updateObstacles();
+      updateParticles();
+
+      if (checkCollision()) {
+        spawnParticles(player.x + player.w / 2, player.y - player.h / 2);
+        state = 'dead';
+        if (score > best) best = score;
+        bestEl.textContent = best;
+      }
+
+      scoreEl.textContent = score;
+      speedEl.textContent = (speed / baseSpeed).toFixed(1) + 'x';
+    }
+
+    function draw() {
+      drawBackground();
+      drawObstacles();
+      drawParticles();
+      player.draw();
+
+      if (state === 'idle') drawOverlay('ENDLESS RUNNER', 'Tap / Space / Click to start');
+      if (state === 'dead') drawOverlay('GAME OVER  Score: ' + score, 'Tap / Space / Click to restart');
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // ── Input ─────────────────────────────────────────────────────────────────
+    function handleInput() {
+      if (state === 'running') {
+        player.jump();
+      } else {
+        startGame();
+      }
+    }
+
+    function startGame() {
+      score = 0; frame = 0; speed = baseSpeed;
+      obstacles = []; particles = [];
+      player.reset();
+      state = 'running';
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); handleInput(); }
+    });
+    canvas.addEventListener('pointerdown', e => { e.preventDefault(); handleInput(); });
+
+    loop();
+  </script>
+</body>
+</html>
